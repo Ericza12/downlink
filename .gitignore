@@ -1,0 +1,11 @@
+.build/
+.build-*/
+build/
+outputs/
+.swiftpm/
+DerivedData/
+.DS_Store
+*.xcuserstate
+work/
+*.dmg
+*.zip

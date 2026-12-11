@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downlink</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" alt="" width="38" height="38">
+    <div>
+      <h1>Downlink</h1>
+      <p>发送到 macOS App</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-card">
+      <div class="page-label">当前页面</div>
+      <div id="page-title" class="page-title">读取中…</div>
+      <div id="page-url" class="page-url"></div>
+    </section>
+
+    <label class="quality-row" for="quality">
+      <span>直接下载画质</span>
+      <select id="quality">
+        <option value="best">最佳画质</option>
+        <option value="p2160">4K / 2160P</option>
+        <option value="p1080">1080P</option>
+        <option value="p720">720P</option>
+        <option value="p480">480P</option>
+        <option value="audioMP3">仅音频 MP3</option>
+        <option value="audioM4A">仅音频 M4A</option>
+      </select>
+    </label>
+
+    <div class="actions">
+      <button id="resolve" class="primary">解析此页面</button>
+      <button id="download">按所选画质直接下载</button>
+    </div>
+
+    <button id="copy-url" class="text-button">复制页面链接</button>
+
+    <p id="status" class="status" role="status"></p>
+    <p class="hint">首次使用如果浏览器询问，请允许打开 Downlink。</p>
+  </main>
+
+  <script src="deep-link.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

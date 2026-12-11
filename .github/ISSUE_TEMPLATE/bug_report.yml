@@ -1,0 +1,71 @@
+name: Bug report
+description: 报告可复现的解析、下载、登录或扩展问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请勿粘贴 cookies、密码、登录令牌或包含隐私的下载历史。安全问题请私下联系维护者。
+
+  - type: input
+    id: version
+    attributes:
+      label: Downlink 版本
+      description: 例如 0.4.0 (8)
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 版本与芯片
+      description: 例如 macOS 15.7.9 / Apple M4
+    validations:
+      required: true
+
+  - type: input
+    id: tools
+    attributes:
+      label: yt-dlp / ffmpeg 版本
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开...
+        2. 粘贴...
+        3. 点击...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果与错误信息
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: App 内“复制诊断信息”的结果
+      description: 请先确认其中不含个人路径、cookies 或令牌。
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已移除 cookies、密码、令牌和隐私数据。
+          required: true
+        - label: 该问题不是 DRM、付费墙或地区限制绕过请求。
+          required: true
