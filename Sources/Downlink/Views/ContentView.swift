@@ -5,11 +5,16 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isDropTarget = false
+    @State private var showToolchainSheet = false
+    @AppStorage("hasSeenToolchainOnboarding") private var hasSeenToolchainOnboarding = false
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
+            if !model.toolchainReady {
+                toolchainBanner
+            }
 
             ScrollView {
                 VStack(spacing: 16) {
@@ -46,6 +51,17 @@ struct ContentView: View {
                 dismissButton: .default(Text("好"))
             )
         }
+        .sheet(isPresented: $showToolchainSheet) {
+            ToolchainOnboardingView(
+                hasSeenOnboarding: $hasSeenToolchainOnboarding
+            )
+            .environmentObject(model)
+        }
+        .onAppear {
+            if !model.toolchainReady && !hasSeenToolchainOnboarding {
+                showToolchainSheet = true
+            }
+        }
     }
 
     private var header: some View {
@@ -57,7 +73,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Downlink")
                     .font(.title2.weight(.semibold))
-                Text("macOS 视频下载器 · MVP")
+                Text("macOS 视频下载器 · \(AppInfo.version) Beta")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -76,9 +92,47 @@ struct ContentView: View {
                 Label("下载目录", systemImage: "folder")
             }
             .buttonStyle(.bordered)
+
+            Button {
+                showToolchainSheet = true
+            } label: {
+                Label("环境", systemImage: "wrench.and.screwdriver")
+            }
+            .buttonStyle(.bordered)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var toolchainBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: model.hasYtDlp
+                  ? "exclamationmark.triangle.fill"
+                  : "xmark.octagon.fill")
+                .foregroundStyle(model.hasYtDlp ? Color.orange : Color.red)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.hasYtDlp ? "还差 ffmpeg" : "还没有安装下载工具")
+                    .font(.subheadline.weight(.semibold))
+                Text(model.hasYtDlp
+                     ? "4K 合并和 MP3/M4A 提取需要 ffmpeg。"
+                     : "Downlink 依赖 yt-dlp 与 ffmpeg 解析和下载视频。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button("查看安装方法") {
+                showToolchainSheet = true
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(
+            (model.hasYtDlp ? Color.orange : Color.red).opacity(0.08)
+        )
     }
 
     private var inputCard: some View {
@@ -122,7 +176,7 @@ struct ContentView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.isResolving)
+                .disabled(model.isResolving || !model.hasYtDlp)
             }
 
             if isDropTarget {
@@ -212,6 +266,8 @@ struct ContentView: View {
                     Label("加入下载队列", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(!model.toolchainReady)
+                .help(model.toolchainReady ? "加入下载队列" : "请先安装 yt-dlp 和 ffmpeg")
             }
         }
         .padding(16)

@@ -4,6 +4,7 @@ import DownlinkCore
 final class JobStore {
     private let fileManager = FileManager.default
     private let fileURL: URL
+    private(set) var recoveryWarning: String?
 
     init() {
         let applicationSupport = fileManager.urls(
@@ -23,7 +24,19 @@ final class JobStore {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let jobs = (try? decoder.decode([DownloadJob].self, from: data)) ?? []
+        guard let decodedJobs = try? decoder.decode([DownloadJob].self, from: data) else {
+            let backupURL = fileURL.deletingLastPathComponent()
+                .appendingPathComponent(
+                    "jobs.corrupt-\(Int(Date().timeIntervalSince1970)).json"
+                )
+            let didBackUp = (try? fileManager.moveItem(at: fileURL, to: backupURL)) != nil
+            recoveryWarning = didBackUp
+                ? "下载历史无法读取，原文件已备份为 \(backupURL.lastPathComponent)。"
+                : "下载历史无法读取，且备份原文件失败。"
+            return []
+        }
+
+        let jobs = decodedJobs
         return stableUnique(jobs, by: \.id).map { storedJob in
             var job = storedJob
             let finiteProgress = job.progress.isFinite ? job.progress : 0
@@ -45,7 +58,7 @@ final class JobStore {
             let data = try encoder.encode(jobs)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            // History is a convenience in this MVP; a write failure must not stop downloads.
+            // History is a convenience; a write failure must not stop downloads.
         }
     }
 }

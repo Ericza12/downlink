@@ -27,7 +27,7 @@ downlink://resolve?url=<percent-encoded-url>
 downlink://download?url=<percent-encoded-url>&quality=best
 ```
 
-`quality` 可选：`best`、`p2160`、`p1080`、`p720`、`p480`、`audioMP3`。
+`quality` 可选：`best`、`p2160`、`p1080`、`p720`、`p480`、`audioMP3`、`audioM4A`。
 
 ## Safari
 

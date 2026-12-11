@@ -30,33 +30,51 @@ public final class YtDlpService: @unchecked Sendable {
     public static let shared = YtDlpService()
 
     private let fileManager = FileManager.default
+    private let activeHandlesLock = NSLock()
+    private var activeHandles: [UUID: DownloadHandle] = [:]
 
     private init() {}
 
-    public func tools() throws -> ToolPaths {
-        guard let ytDlp = Self.findExecutable(named: "yt-dlp") else {
-            throw DownloadError.toolMissing("yt-dlp")
-        }
-        return ToolPaths(
-            ytDlp: ytDlp,
+    public func status() -> ToolStatus {
+        return ToolStatus(
+            ytDlp: Self.findExecutable(named: "yt-dlp"),
             ffmpeg: Self.findExecutable(named: "ffmpeg")
         )
     }
 
-    public func resolve(_ url: URL) async throws -> MediaInfo {
+    public func installedTools() -> ToolPaths? {
+        let status = status()
+        guard let ytDlp = status.ytDlp else { return nil }
+        return ToolPaths(ytDlp: ytDlp, ffmpeg: status.ffmpeg)
+    }
+
+    public func tools() throws -> ToolPaths {
+        guard let tools = installedTools() else {
+            throw DownloadError.toolMissing("yt-dlp")
+        }
+        return tools
+    }
+
+    public func resolve(
+        _ url: URL,
+        cookieSource: CookieSource = .none
+    ) async throws -> MediaInfo {
         let toolPaths = try tools()
+        var arguments = [
+            "--ignore-config",
+            "--no-warnings",
+            "--no-color",
+            "--no-playlist",
+            "--skip-download",
+            "--dump-single-json",
+            "--socket-timeout", "20"
+        ]
+        Self.appendCookieArguments(&arguments, cookieSource: cookieSource)
+        arguments.append(url.absoluteString)
+
         let result = try await ProcessRunner.run(
             executable: toolPaths.ytDlp,
-            arguments: [
-                "--ignore-config",
-                "--no-warnings",
-                "--no-color",
-                "--no-playlist",
-                "--skip-download",
-                "--dump-single-json",
-                "--socket-timeout", "20",
-                url.absoluteString
-            ],
+            arguments: arguments,
             timeout: 45
         )
 
@@ -102,14 +120,28 @@ public final class YtDlpService: @unchecked Sendable {
             "-f", request.quality.formatSelector
         ]
 
+        Self.appendCookieArguments(&arguments, cookieSource: request.cookieSource)
+
+        if request.downloadSubtitles, toolPaths.ffmpeg != nil {
+            let languages = request.subtitleLanguages
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            arguments.append(contentsOf: [
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs", languages.isEmpty ? "zh.*,en" : languages,
+                "--convert-subs", "srt"
+            ])
+        }
+
         if let ffmpeg = toolPaths.ffmpeg {
             arguments.append(contentsOf: ["--ffmpeg-location", ffmpeg.path])
         }
 
         if request.quality.isAudioOnly {
+            let audioFormat = request.quality == .audioM4A ? "m4a" : "mp3"
             arguments.append(contentsOf: [
                 "--extract-audio",
-                "--audio-format", "mp3",
+                "--audio-format", audioFormat,
                 "--audio-quality", "0"
             ])
         } else {
@@ -147,6 +179,8 @@ public final class YtDlpService: @unchecked Sendable {
         process.standardError = stderrPipe
 
         let handle = DownloadHandle(process: process)
+        let handleID = UUID()
+        register(handle, id: handleID)
         let ioQueue = DispatchQueue(label: "com.downlink.yt-dlp.\(UUID().uuidString)")
         let readGroup = DispatchGroup()
         var stdoutBuffer = Data()
@@ -192,6 +226,7 @@ public final class YtDlpService: @unchecked Sendable {
         }
 
         process.terminationHandler = { terminatedProcess in
+            self.unregister(id: handleID)
             readGroup.wait()
 
             let errorText: String = ioQueue.sync {
@@ -259,6 +294,7 @@ public final class YtDlpService: @unchecked Sendable {
         do {
             try process.run()
         } catch {
+            unregister(id: handleID)
             stdoutPipe.fileHandleForWriting.closeFile()
             stderrPipe.fileHandleForWriting.closeFile()
             try? fileManager.removeItem(at: markerURL)
@@ -268,6 +304,51 @@ public final class YtDlpService: @unchecked Sendable {
         }
 
         return handle
+    }
+
+    public func cancelAll() {
+        activeHandlesLock.lock()
+        let handles = Array(activeHandles.values)
+        activeHandles.removeAll()
+        activeHandlesLock.unlock()
+        handles.forEach { $0.cancel() }
+    }
+
+    public func version(of executable: URL) async -> String? {
+        let arguments = executable.lastPathComponent == "ffmpeg" ? ["-version"] : ["--version"]
+        guard let result = try? await ProcessRunner.run(
+            executable: executable,
+            arguments: arguments,
+            timeout: 10
+        ), result.status == 0 else {
+            return nil
+        }
+
+        let output = String(decoding: result.stdout, as: UTF8.self)
+        return output
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map(String.init)
+    }
+
+    private func register(_ handle: DownloadHandle, id: UUID) {
+        activeHandlesLock.lock()
+        activeHandles[id] = handle
+        activeHandlesLock.unlock()
+    }
+
+    private func unregister(id: UUID) {
+        activeHandlesLock.lock()
+        activeHandles[id] = nil
+        activeHandlesLock.unlock()
+    }
+
+    private static func appendCookieArguments(
+        _ arguments: inout [String],
+        cookieSource: CookieSource
+    ) {
+        guard cookieSource != .none else { return }
+        arguments.append(contentsOf: ["--cookies-from-browser", cookieSource.rawValue])
     }
 
     private static func findExecutable(named name: String) -> URL? {

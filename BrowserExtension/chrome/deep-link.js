@@ -7,7 +7,8 @@ const DOWNLINK_QUALITIES = Object.freeze([
   "p1080",
   "p720",
   "p480",
-  "audioMP3"
+  "audioMP3",
+  "audioM4A"
 ]);
 const DOWNLINK_DEFAULT_QUALITY = "best";
 const DOWNLINK_MENU_IDS = Object.freeze({

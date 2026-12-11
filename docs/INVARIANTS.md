@@ -8,7 +8,7 @@
 
 - Release App 首次启动至主窗口可见：约 906ms；随后两次：约 274ms、234ms。
 - 本地 HTTP 视频 metadata 解析：首次约 1.03s，随后约 0.38–0.41s。
-- 本地 MP4/MP3 冒烟链路：约 7.88s，包含测试视频生成、三个 CLI 启动、下载及 MP3 转码。
+- 本地 MP4/MP3/M4A 冒烟链路：约 8s 量级，包含测试视频生成、CLI 启动、下载及音频转码。
 - 本地 metadata 热解析时间主要消耗在启动 `yt-dlp` Python 子进程；缓存只能让 30 秒内同一 URL 的重复解析跳过该进程。首次网络解析和 App 启动没有 100 倍优化空间。
 
 ## 可验证不变量
@@ -26,9 +26,17 @@
 | 可用清晰度只包含正数、无重复并按降序排列 | 实现依次过滤、集合去重、降序排序 | 256 组、每组 64 个生成高度 |
 | 展示时长转成 `Int` 前必须有限、正数且可表示 | 旧代码会在 `Double.greatestFiniteMagnitude` 上发生转换陷阱 | 极大时长反例回归 |
 | Popup 初始化不得抛异常；非 HTTP(S) 页面必须禁用解析、下载和复制 | `popup.js` 曾引用未定义的 `action`，初始化抛 `ReferenceError` 后按钮保持可用 | Node `vm` 启动 popup，覆盖 `chrome://` 与 HTTPS 页面 |
+| 工具链状态分别反映 yt-dlp 与 ffmpeg 是否存在，不能把“缺 yt-dlp”误报成“两个都缺” | `ToolStatus` 保存两个独立可选路径；`toolchainReady` 要求两者齐全 | 设置页/引导页读取同一状态；下载 smoke 覆盖实际路径 |
+| 重启后加载的 queued 任务只在工具链齐全时自动启动；启动失败必须继续排下一个 | `refreshTools()` 在 ready 时 `pump()`；`start` 的 catch 延后再次 `pump()` | 本地 queued jobs.json 集成回归；失败任务续排待补自动测试 |
+| 退出 App 必须取消所有活跃 yt-dlp 进程 | `YtDlpService` 注册活跃 handle；`applicationWillTerminate` 调 `cancelAll()` | 代码审计；退出清理建议加入发布前手工回归 |
+| 浏览器 `download` 深链必须尊重“允许浏览器直接下载”开关 | 关闭后只解析，不自动入队 | Deep Link/设置共享状态；建议加入 UI 集成测试 |
+| MP3 与 M4A 都必须是仅音频格式，且 M4A 输出 `.m4a` | `isAudioOnly` 对两者为真；下载器按 quality 选择 `mp3`/`m4a` | Swift 生成 Deep Link 覆盖全部 quality；CLI/smoke 可扩展 M4A |
+| 切换 cookies 来源必须清空 metadata 缓存 | 不同 cookies 可能看到不同标题/格式；`cookieSource.didSet` 重置 `MediaInfoCache` | 代码审计；待补缓存 key 属性测试 |
+| 字幕只在 ffmpeg 可用时启用，并转换为 SRT | `enqueueDownload` 传 `downloadSubtitles && hasFFmpeg`；下载器只在 ffmpeg 存在时加字幕参数 | 代码审计；需补充带字幕站点回归 |
+| 损坏的 jobs.json 不得静默丢失 | 解码失败时移动到 `jobs.corrupt-<timestamp>.json`，返回空历史并提示 | 代码审计；建议加入 JobStore 故障注入测试 |
 | 下载并发数在 1–4 之间；启动任务先同步标成 downloading | `maxConcurrent` 初始化/变更时夹值；主线程 `pump()` 在启动下一个任务前检查活动数 | 当前依赖 @MainActor 串行调度；未做独立状态机模型检查 |
 
-纯计算性质由确定种子的生成测试覆盖；有限枚举由穷举检查。FIFO 的证明依据是：每次追加只写入尾部，每次成功弹出只增加 head，且不会重排 `head..<count` 中的元素；忙状态下返回前置条件失败，不改动 head。并发上限的推理依赖 AppModel 的所有状态变更都在 MainActor 上执行。
+纯计算性质由 11 组确定种子的生成/穷举测试覆盖。FIFO 的证明依据是：每次追加只写入尾部，每次成功弹出只增加 head，且不会重排 `head..<count` 中的元素；忙状态下返回前置条件失败，不改动 head。并发上限的推理依赖 AppModel 的所有状态变更都在 MainActor 上执行。
 
 ## 已修复反例
 
@@ -44,7 +52,8 @@
 
 ## 尚未证明的假设
 
-- 下载历史编码/解码失败会返回空列表或忽略保存错误；历史不是强持久化存储。
+- 下载历史保存失败仍会被吞掉；加载失败会备份损坏文件，但历史不是强持久化存储。
+- 通知、cookies、字幕和退出清理依赖 macOS/浏览器/外部工具行为，未做端到端形式化证明。
 - 网站解析结果和下载可用性随网络、站点策略、登录状态及 `yt-dlp` 版本变化；本项目不证明外部站点行为。
 
 这份清单是对仓库中主要状态边界的审计，不等价于对整个 SwiftUI 应用、浏览器扩展或外部进程的形式化证明。

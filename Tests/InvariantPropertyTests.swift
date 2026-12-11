@@ -13,7 +13,8 @@ struct InvariantPropertyTests {
             ("available heights are unique and descending", testAvailableHeights),
             ("extreme duration does not trap", testExtremeDuration),
             ("metadata cache expires and keys by URL", testMediaInfoCache),
-            ("stable uniqueness preserves first occurrences", testStableUnique)
+            ("stable uniqueness preserves first occurrences", testStableUnique),
+            ("quality and tool status remain consistent", testQualityAndToolStatus)
         ]
 
         for (name, run) in tests {
@@ -296,6 +297,38 @@ struct InvariantPropertyTests {
             }, "unique list did not preserve first-occurrence order")
             try expect(Set(unique).count == unique.count, "duplicate identifier remained")
         }
+    }
+
+    private static func testQualityAndToolStatus() throws {
+        let qualityValues = DownloadQuality.allCases.map(\.rawValue)
+        try expect(
+            Set(qualityValues).count == qualityValues.count,
+            "quality raw values were not unique"
+        )
+        try expect(DownloadQuality.audioMP3.isAudioOnly, "MP3 was not audio-only")
+        try expect(DownloadQuality.audioM4A.isAudioOnly, "M4A was not audio-only")
+        try expect(!DownloadQuality.best.isAudioOnly, "best was marked audio-only")
+        try expect(
+            DownloadQuality.audioM4A.shortTitle == "M4A",
+            "M4A short title changed"
+        )
+
+        let url = URL(string: "https://example.com/tool")!
+        try expect(ToolStatus(ytDlp: url, ffmpeg: url).isReady, "complete toolchain was not ready")
+        try expect(
+            !ToolStatus(ytDlp: url, ffmpeg: nil).isReady,
+            "toolchain without ffmpeg was marked ready"
+        )
+        try expect(
+            ToolStatus(ytDlp: nil, ffmpeg: url).hasFFmpeg,
+            "ffmpeg presence was lost when yt-dlp was missing"
+        )
+
+        let cookieValues = CookieSource.allCases.map(\.rawValue)
+        try expect(
+            Set(cookieValues).count == cookieValues.count,
+            "cookie source raw values were not unique"
+        )
     }
 
     private static func benchmarkCacheHits() {

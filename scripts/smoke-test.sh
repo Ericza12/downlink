@@ -54,6 +54,12 @@ swift run downlink-cli download \
     audioMP3 \
     "$TMP/out"
 
+echo "-- download m4a --"
+swift run downlink-cli download \
+    "http://127.0.0.1:$PORT/sample.mp4" \
+    audioM4A \
+    "$TMP/out"
+
 echo "-- output --"
 find "$TMP/out" -maxdepth 1 -type f -print -exec ls -lh {} \;
 
@@ -64,6 +70,11 @@ fi
 
 if ! find "$TMP/out" -maxdepth 1 -type f -name '*.mp3' | grep -q .; then
     echo "missing mp3 output" >&2
+    exit 1
+fi
+
+if ! find "$TMP/out" -maxdepth 1 -type f -name '*.m4a' | grep -q .; then
+    echo "missing m4a output" >&2
     exit 1
 fi
 

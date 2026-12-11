@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isResolving = false
     @Published private(set) var jobs: [DownloadJob]
     @Published var alert: AppAlert?
+    @Published private(set) var toolStatus = ToolStatus(ytDlp: nil, ffmpeg: nil)
     @Published var downloadDirectory: URL {
         didSet {
             defaults.set(downloadDirectory.path, forKey: Keys.downloadDirectory)
@@ -32,6 +33,27 @@ final class AppModel: ObservableObject {
             pump()
         }
     }
+    @Published var allowBrowserAutoDownload: Bool {
+        didSet {
+            defaults.set(allowBrowserAutoDownload, forKey: Keys.allowBrowserAutoDownload)
+        }
+    }
+    @Published var cookieSource: CookieSource {
+        didSet {
+            defaults.set(cookieSource.rawValue, forKey: Keys.cookieSource)
+            mediaInfoCache = MediaInfoCache()
+        }
+    }
+    @Published var downloadSubtitles: Bool {
+        didSet {
+            defaults.set(downloadSubtitles, forKey: Keys.downloadSubtitles)
+        }
+    }
+    @Published var subtitleLanguages: String {
+        didSet {
+            defaults.set(subtitleLanguages, forKey: Keys.subtitleLanguages)
+        }
+    }
 
     private let defaults = UserDefaults.standard
     private let service = YtDlpService.shared
@@ -40,12 +62,17 @@ final class AppModel: ObservableObject {
     private var handles: [UUID: DownloadHandle] = [:]
     private var resumeAfterStop: Set<UUID> = []
     private var deepLinkObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
     private var pendingDeepLinks = DeepLinkRequestQueue()
 
     private enum Keys {
         static let downloadDirectory = "downloadDirectory"
         static let defaultQuality = "defaultQuality"
         static let maxConcurrent = "maxConcurrent"
+        static let allowBrowserAutoDownload = "allowBrowserAutoDownload"
+        static let cookieSource = "cookieSource"
+        static let downloadSubtitles = "downloadSubtitles"
+        static let subtitleLanguages = "subtitleLanguages"
     }
 
     init() {
@@ -68,6 +95,18 @@ final class AppModel: ObservableObject {
 
         let savedLimit = defaults.integer(forKey: Keys.maxConcurrent)
         maxConcurrent = savedLimit > 0 ? min(max(savedLimit, 1), 4) : 2
+        allowBrowserAutoDownload = defaults.object(
+            forKey: Keys.allowBrowserAutoDownload
+        ) == nil ? true : defaults.bool(forKey: Keys.allowBrowserAutoDownload)
+        cookieSource = CookieSource(
+            rawValue: defaults.string(forKey: Keys.cookieSource) ?? ""
+        ) ?? .none
+        downloadSubtitles = defaults.object(
+            forKey: Keys.downloadSubtitles
+        ) == nil ? false : defaults.bool(forKey: Keys.downloadSubtitles)
+        subtitleLanguages = defaults.string(
+            forKey: Keys.subtitleLanguages
+        ) ?? "zh.*,en"
 
         let loadedJobs = store.load().map { job -> DownloadJob in
             var job = job
@@ -79,6 +118,12 @@ final class AppModel: ObservableObject {
         }
         jobs = loadedJobs
         selectedQuality = defaultQuality
+        if let recoveryWarning = store.recoveryWarning {
+            alert = AppAlert(
+                title: "下载历史已恢复",
+                message: recoveryWarning
+            )
+        }
 
         deepLinkObserver = NotificationCenter.default.addObserver(
             forName: DeepLinkCenter.didReceive,
@@ -94,16 +139,43 @@ final class AppModel: ObservableObject {
         for url in DeepLinkCenter.shared.consumePending() {
             handleDeepLink(url)
         }
+
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshTools()
+            }
+        }
+        refreshTools()
     }
 
     deinit {
         if let deepLinkObserver {
             NotificationCenter.default.removeObserver(deepLinkObserver)
         }
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
     }
 
     var toolPaths: ToolPaths? {
-        try? service.tools()
+        guard let ytDlp = toolStatus.ytDlp else { return nil }
+        return ToolPaths(ytDlp: ytDlp, ffmpeg: toolStatus.ffmpeg)
+    }
+
+    var hasYtDlp: Bool {
+        toolStatus.hasYtDlp
+    }
+
+    var hasFFmpeg: Bool {
+        toolStatus.hasFFmpeg
+    }
+
+    var toolchainReady: Bool {
+        toolStatus.isReady
     }
 
     var activeJobCount: Int {
@@ -112,6 +184,13 @@ final class AppModel: ObservableObject {
 
     func resolve() {
         resolve(autoDownload: false, quality: nil)
+    }
+
+    func refreshTools() {
+        toolStatus = service.status()
+        if toolchainReady {
+            pump()
+        }
     }
 
     func handleDeepLink(_ url: URL) {
@@ -130,6 +209,14 @@ final class AppModel: ObservableObject {
             return
         }
 
+        guard hasYtDlp else {
+            alert = AppAlert(
+                title: "缺少 yt-dlp",
+                message: "请先在“环境”中安装 yt-dlp，再处理浏览器发送的链接。"
+            )
+            return
+        }
+
         guard pendingDeepLinks.appendIfRoom(request) else {
             alert = AppAlert(
                 title: "请求过多",
@@ -143,6 +230,13 @@ final class AppModel: ObservableObject {
 
     private func resolve(autoDownload: Bool, quality: DownloadQuality?) {
         guard !isResolving else { return }
+        guard hasYtDlp else {
+            alert = AppAlert(
+                title: "缺少 yt-dlp",
+                message: "请先在“环境”中安装 yt-dlp，再解析链接。"
+            )
+            return
+        }
         guard let url = normalizedURL(urlString) else {
             alert = AppAlert(
                 title: "链接无效",
@@ -166,7 +260,7 @@ final class AppModel: ObservableObject {
 
         Task {
             do {
-                let info = try await service.resolve(url)
+                let info = try await service.resolve(url, cookieSource: cookieSource)
                 mediaInfoCache.store(info, for: url)
                 mediaInfo = info
                 selectedQuality = preferredQuality
@@ -197,7 +291,15 @@ final class AppModel: ObservableObject {
 
     func enqueueDownload() {
         guard let info = mediaInfo else { return }
+        guard hasFFmpeg else {
+            alert = AppAlert(
+                title: "缺少 ffmpeg",
+                message: "MP4 合并和 MP3/M4A 提取需要 ffmpeg。请先在“环境”中安装。"
+            )
+            return
+        }
 
+        DownloadNotifier.shared.requestAuthorization()
         let job = DownloadJob(
             url: info.webpageURL,
             title: info.title,
@@ -293,6 +395,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func openDownloadDirectory() {
+        NSWorkspace.shared.open(downloadDirectory)
+    }
+
+    func copyDiagnostics() {
+        Task {
+            let report = await makeDiagnosticReport()
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(report, forType: .string)
+            alert = AppAlert(
+                title: "诊断信息已复制",
+                message: "把剪贴板内容粘贴到反馈里即可。"
+            )
+        }
+    }
+
     private func pump() {
         while activeJobCount < maxConcurrent,
               let next = jobs.first(where: { $0.state == .queued }) {
@@ -317,7 +436,10 @@ final class AppModel: ObservableObject {
                 DownloadRequest(
                     url: job.url,
                     quality: job.quality,
-                    outputDirectory: job.outputDirectory
+                    outputDirectory: job.outputDirectory,
+                    cookieSource: cookieSource,
+                    downloadSubtitles: downloadSubtitles && hasFFmpeg,
+                    subtitleLanguages: subtitleLanguages
                 ),
                 progress: { [weak self] update in
                     Task { @MainActor in
@@ -337,6 +459,9 @@ final class AppModel: ObservableObject {
                 jobs[index].error = error.localizedDescription
             }
             saveJobs()
+            Task { @MainActor [weak self] in
+                self?.pump()
+            }
         }
     }
 
@@ -375,11 +500,16 @@ final class AppModel: ObservableObject {
             jobs[index].speed = nil
             jobs[index].eta = nil
             jobs[index].error = nil
+            DownloadNotifier.shared.notifyCompleted(title: jobs[index].title)
         case .failure(let error):
             jobs[index].state = .failed
             jobs[index].speed = nil
             jobs[index].eta = nil
             jobs[index].error = error.localizedDescription
+            DownloadNotifier.shared.notifyFailed(
+                title: jobs[index].title,
+                error: error.localizedDescription
+            )
         }
 
         saveJobs()
@@ -390,10 +520,55 @@ final class AppModel: ObservableObject {
         store.save(jobs)
     }
 
+    private func makeDiagnosticReport() async -> String {
+        var lines = [
+            "Downlink \(AppInfo.displayVersion)",
+            "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        ]
+
+#if arch(arm64)
+        lines.append("Architecture: arm64")
+#elseif arch(x86_64)
+        lines.append("Architecture: x86_64")
+#else
+        lines.append("Architecture: unknown")
+#endif
+
+        lines.append("Download directory: \(downloadDirectory.path)")
+        lines.append("Cookie source: \(cookieSource.rawValue)")
+        lines.append("Subtitles: \(downloadSubtitles ? "on" : "off")")
+
+        if let ytDlp = toolStatus.ytDlp {
+            lines.append("yt-dlp: \(ytDlp.path)")
+            if let version = await service.version(of: ytDlp) {
+                lines.append("yt-dlp version: \(version)")
+            }
+        } else {
+            lines.append("yt-dlp: missing")
+        }
+
+        if let ffmpeg = toolStatus.ffmpeg {
+            lines.append("ffmpeg: \(ffmpeg.path)")
+            if let version = await service.version(of: ffmpeg) {
+                lines.append("ffmpeg version: \(version)")
+            }
+        } else {
+            lines.append("ffmpeg: missing")
+        }
+
+        let completed = jobs.filter { $0.state == .completed }.count
+        let failed = jobs.filter { $0.state == .failed }.count
+        lines.append("Jobs: \(jobs.count) total, \(completed) completed, \(failed) failed")
+        return lines.joined(separator: "\n")
+    }
+
     private func processNextDeepLinkIfNeeded() {
         drainDeepLinks(&pendingDeepLinks, isResolving: { self.isResolving }) { request in
             urlString = request.targetURL.absoluteString
-            resolve(autoDownload: request.shouldAutoDownload, quality: request.quality)
+            resolve(
+                autoDownload: request.shouldAutoDownload && allowBrowserAutoDownload,
+                quality: request.quality
+            )
         }
     }
 
