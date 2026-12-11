@@ -1,0 +1,1 @@
+javascript:(()=>{location.href='downlink://resolve?url='+encodeURIComponent(location.href)})()
