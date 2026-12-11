@@ -47,6 +47,17 @@ Downlink $VERSION ($BUILD) Beta
    xattr -dr com.apple.quarantine /Applications/Downlink.app
 3. 打开 App 后，在“环境”面板重新检测工具链。
 
+登录站点（抖音等）
+1. 在主界面点击“网站登录”。
+2. 在 Downlink 自己的内置浏览器里完成登录。
+3. 点击“完成并保存”。
+4. 回到主界面粘贴视频页、分享链接或整段分享文案解析。
+5. 若 yt-dlp 被站点验证拦截，App 会尝试用同一个内置浏览器会话提取临时直链。
+
+内置登录不读取、也不共享 Safari/Chrome 的登录状态。cookies 只保存在本机
+~/Library/Application Support/Downlink/login-cookies.txt，权限为 0600。
+可在“设置 → 网站数据”按站点清理。需要登录的站点仍可能随其验证策略失效。
+
 浏览器扩展
 - Chrome/Edge/Brave/Arc：打开 chrome://extensions，开启开发者模式，
   加载已解压的扩展程序，选择“浏览器扩展/chrome”。

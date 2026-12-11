@@ -9,6 +9,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var mediaInfo: MediaInfo?
     @Published var selectedQuality: DownloadQuality = .best
     @Published private(set) var isResolving = false
+    @Published private(set) var resolveStage: String?
     @Published private(set) var jobs: [DownloadJob]
     @Published var alert: AppAlert?
     @Published private(set) var toolStatus = ToolStatus(ytDlp: nil, ffmpeg: nil)
@@ -38,6 +39,12 @@ final class AppModel: ObservableObject {
             defaults.set(allowBrowserAutoDownload, forKey: Keys.allowBrowserAutoDownload)
         }
     }
+    @Published var preferBuiltinLogin: Bool {
+        didSet {
+            defaults.set(preferBuiltinLogin, forKey: Keys.preferBuiltinLogin)
+            mediaInfoCache = MediaInfoCache()
+        }
+    }
     @Published var cookieSource: CookieSource {
         didSet {
             defaults.set(cookieSource.rawValue, forKey: Keys.cookieSource)
@@ -58,18 +65,23 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private let service = YtDlpService.shared
     private let store = JobStore()
+    let loginSession = LoginSessionStore.shared
     private var mediaInfoCache = MediaInfoCache()
     private var handles: [UUID: DownloadHandle] = [:]
     private var resumeAfterStop: Set<UUID> = []
     private var deepLinkObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
+    private var loginCookieObserver: NSObjectProtocol?
     private var pendingDeepLinks = DeepLinkRequestQueue()
+    private var loginWindowController: LoginBrowserWindowController?
+    private var browserResolver: BrowserMediaResolver?
 
     private enum Keys {
         static let downloadDirectory = "downloadDirectory"
         static let defaultQuality = "defaultQuality"
         static let maxConcurrent = "maxConcurrent"
         static let allowBrowserAutoDownload = "allowBrowserAutoDownload"
+        static let preferBuiltinLogin = "preferBuiltinLogin"
         static let cookieSource = "cookieSource"
         static let downloadSubtitles = "downloadSubtitles"
         static let subtitleLanguages = "subtitleLanguages"
@@ -98,6 +110,9 @@ final class AppModel: ObservableObject {
         allowBrowserAutoDownload = defaults.object(
             forKey: Keys.allowBrowserAutoDownload
         ) == nil ? true : defaults.bool(forKey: Keys.allowBrowserAutoDownload)
+        preferBuiltinLogin = defaults.object(
+            forKey: Keys.preferBuiltinLogin
+        ) == nil ? true : defaults.bool(forKey: Keys.preferBuiltinLogin)
         cookieSource = CookieSource(
             rawValue: defaults.string(forKey: Keys.cookieSource) ?? ""
         ) ?? .none
@@ -149,6 +164,15 @@ final class AppModel: ObservableObject {
                 self?.refreshTools()
             }
         }
+        loginCookieObserver = NotificationCenter.default.addObserver(
+            forName: LoginSessionStore.didChangeCookies,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.mediaInfoCache = MediaInfoCache()
+            }
+        }
         refreshTools()
     }
 
@@ -158,6 +182,9 @@ final class AppModel: ObservableObject {
         }
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
+        }
+        if let loginCookieObserver {
+            NotificationCenter.default.removeObserver(loginCookieObserver)
         }
     }
 
@@ -191,6 +218,24 @@ final class AppModel: ObservableObject {
         if toolchainReady {
             pump()
         }
+    }
+
+    func openLoginBrowser() {
+        let target = URLTextExtractor.extract(from: urlString)
+            ?? URL(string: "https://www.douyin.com/")!
+
+        if let loginWindowController {
+            loginWindowController.load(target)
+            loginWindowController.show()
+            return
+        }
+
+        let controller = LoginBrowserWindowController(
+            startURL: target,
+            session: loginSession
+        )
+        loginWindowController = controller
+        controller.show()
     }
 
     func handleDeepLink(_ url: URL) {
@@ -237,13 +282,14 @@ final class AppModel: ObservableObject {
             )
             return
         }
-        guard let url = normalizedURL(urlString) else {
+        guard let url = URLTextExtractor.extract(from: urlString) else {
             alert = AppAlert(
                 title: "链接无效",
-                message: "请粘贴完整的 http 或 https 视频链接。"
+                message: "请粘贴视频链接，或包含链接的分享文案。"
             )
             return
         }
+        urlString = url.absoluteString
 
         let preferredQuality = quality ?? defaultQuality
         if let cachedInfo = mediaInfoCache.value(for: url) {
@@ -256,11 +302,38 @@ final class AppModel: ObservableObject {
         }
 
         isResolving = true
+        resolveStage = nil
         mediaInfo = nil
 
         Task {
+            var usedBrowserFallback = false
             do {
-                let info = try await service.resolve(url, cookieSource: cookieSource)
+                let cookieFile = await effectiveCookieFile()
+                let info: MediaInfo
+                do {
+                    info = try await service.resolve(
+                        url,
+                        cookieFile: cookieFile,
+                        cookieSource: cookieSource
+                    )
+                } catch let ytDlpError {
+                    guard Self.shouldTryBrowserFallback(ytDlpError) else {
+                        throw ytDlpError
+                    }
+
+                    usedBrowserFallback = true
+                    resolveStage = "站点要求登录或验证，正在用内置浏览器重试…"
+                    let resolver = BrowserMediaResolver()
+                    browserResolver = resolver
+                    defer { browserResolver = nil }
+                    let browserResult = try await resolver.resolve(url)
+                    _ = try? await loginSession.exportCookies()
+                    info = BrowserMediaResolver.makeMediaInfo(
+                        from: browserResult,
+                        originalURL: url
+                    )
+                }
+
                 mediaInfoCache.store(info, for: url)
                 mediaInfo = info
                 selectedQuality = preferredQuality
@@ -270,10 +343,15 @@ final class AppModel: ObservableObject {
             } catch {
                 alert = AppAlert(
                     title: "解析失败",
-                    message: error.localizedDescription
+                    message: error.localizedDescription,
+                    showsLoginAction: Self.shouldOfferLogin(
+                        for: error,
+                        usedBrowserFallback: usedBrowserFallback
+                    )
                 )
             }
             isResolving = false
+            resolveStage = nil
             processNextDeepLinkIfNeeded()
         }
     }
@@ -302,6 +380,7 @@ final class AppModel: ObservableObject {
         DownloadNotifier.shared.requestAuthorization()
         let job = DownloadJob(
             url: info.webpageURL,
+            directMedia: info.directMedia,
             title: info.title,
             quality: selectedQuality,
             outputDirectory: downloadDirectory
@@ -431,36 +510,47 @@ final class AppModel: ObservableObject {
         jobs[index].error = nil
         saveJobs()
 
-        do {
-            let handle = try service.download(
-                DownloadRequest(
-                    url: job.url,
-                    quality: job.quality,
-                    outputDirectory: job.outputDirectory,
-                    cookieSource: cookieSource,
-                    downloadSubtitles: downloadSubtitles && hasFFmpeg,
-                    subtitleLanguages: subtitleLanguages
-                ),
-                progress: { [weak self] update in
-                    Task { @MainActor in
-                        self?.updateProgress(id: id, update: update)
-                    }
-                },
-                completion: { [weak self] result in
-                    Task { @MainActor in
-                        self?.finish(id: id, result: result)
-                    }
-                }
-            )
-            handles[id] = handle
-        } catch {
-            if let index = jobs.firstIndex(where: { $0.id == id }) {
-                jobs[index].state = .failed
-                jobs[index].error = error.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let cookieFile = await self.effectiveCookieFile()
+
+            guard let index = self.jobs.firstIndex(where: { $0.id == id }),
+                  self.jobs[index].state == .downloading else {
+                return
             }
-            saveJobs()
-            Task { @MainActor [weak self] in
-                self?.pump()
+
+            do {
+                let handle = try self.service.download(
+                    DownloadRequest(
+                        url: job.url,
+                        quality: job.quality,
+                        outputDirectory: job.outputDirectory,
+                        cookieFile: cookieFile,
+                        cookieSource: self.cookieSource,
+                        downloadSubtitles: self.downloadSubtitles && self.hasFFmpeg,
+                        subtitleLanguages: self.subtitleLanguages,
+                        directMedia: job.directMedia,
+                        outputTitle: job.title
+                    ),
+                    progress: { [weak self] update in
+                        Task { @MainActor in
+                            self?.updateProgress(id: id, update: update)
+                        }
+                    },
+                    completion: { [weak self] result in
+                        Task { @MainActor in
+                            self?.finish(id: id, result: result)
+                        }
+                    }
+                )
+                self.handles[id] = handle
+            } catch {
+                if let index = self.jobs.firstIndex(where: { $0.id == id }) {
+                    self.jobs[index].state = .failed
+                    self.jobs[index].error = error.localizedDescription
+                }
+                self.saveJobs()
+                self.pump()
             }
         }
     }
@@ -536,6 +626,8 @@ final class AppModel: ObservableObject {
 
         lines.append("Download directory: \(downloadDirectory.path)")
         lines.append("Cookie source: \(cookieSource.rawValue)")
+        lines.append("Built-in login preferred: \(preferBuiltinLogin ? "yes" : "no")")
+        lines.append("Built-in login cookies: \(loginSession.cookieCount)")
         lines.append("Subtitles: \(downloadSubtitles ? "on" : "off")")
 
         if let ytDlp = toolStatus.ytDlp {
@@ -572,6 +664,48 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func effectiveCookieFile() async -> URL? {
+        guard preferBuiltinLogin else { return nil }
+        return try? await loginSession.exportCookies()
+    }
+
+    private static func looksLikeLoginRequired(_ error: Error) -> Bool {
+        let message = error.localizedDescription.lowercased()
+        return message.contains("login")
+            || message.contains("log in")
+            || message.contains("cookie")
+            || message.contains("sign in")
+            || message.contains("登录")
+            || message.contains("fresh cookies")
+    }
+
+    private static func shouldTryBrowserFallback(_ error: Error) -> Bool {
+        let message = error.localizedDescription.lowercased()
+        return looksLikeLoginRequired(error)
+            || message.contains("403")
+            || message.contains("forbidden")
+            || message.contains("not a bot")
+            || message.contains("verification")
+            || message.contains("private")
+            || message.contains("authentication")
+            || message.contains("requires")
+    }
+
+    private static func shouldOfferLogin(
+        for error: Error,
+        usedBrowserFallback: Bool
+    ) -> Bool {
+        if let browserError = error as? BrowserMediaResolverError {
+            switch browserError {
+            case .pageUnavailable:
+                return false
+            case .alreadyRunning, .noMedia, .timedOut, .navigationFailed:
+                return true
+            }
+        }
+        return looksLikeLoginRequired(error) || usedBrowserFallback
+    }
+
     private func presentMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
         guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
@@ -581,19 +715,4 @@ final class AppModel: ObservableObject {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func normalizedURL(_ text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let components = URLComponents(string: candidate),
-              let scheme = components.scheme?.lowercased(),
-              let host = components.host,
-              !host.isEmpty,
-              ["http", "https"].contains(scheme),
-              let url = components.url else {
-            return nil
-        }
-        return url
-    }
 }

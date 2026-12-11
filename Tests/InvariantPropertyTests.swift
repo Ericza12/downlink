@@ -14,7 +14,10 @@ struct InvariantPropertyTests {
             ("extreme duration does not trap", testExtremeDuration),
             ("metadata cache expires and keys by URL", testMediaInfoCache),
             ("stable uniqueness preserves first occurrences", testStableUnique),
-            ("quality and tool status remain consistent", testQualityAndToolStatus)
+            ("quality and tool status remain consistent", testQualityAndToolStatus),
+            ("Netscape cookies preserve fields and permissions", testNetscapeCookieWriter),
+            ("direct media stays separate from the page URL", testDirectMediaRequest),
+            ("share text URL extraction", testShareTextURLExtraction)
         ]
 
         for (name, run) in tests {
@@ -328,6 +331,223 @@ struct InvariantPropertyTests {
         try expect(
             Set(cookieValues).count == cookieValues.count,
             "cookie source raw values were not unique"
+        )
+    }
+
+    private static func testNetscapeCookieWriter() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sessionCookie = try require(
+            HTTPCookie(properties: [
+                .domain: ".douyin.com",
+                .path: "/",
+                .name: "s_v_web_id",
+                .value: "verify_session",
+                .secure: "TRUE"
+            ]),
+            "session cookie should be constructible"
+        )
+        let persistentCookie = try require(
+            HTTPCookie(properties: [
+                .domain: ".example.com",
+                .path: "/watch",
+                .name: "sid",
+                .value: "abc123",
+                .secure: "FALSE",
+                .expires: now.addingTimeInterval(3_600)
+            ]),
+            "persistent cookie should be constructible"
+        )
+        let expiredCookie = try require(
+            HTTPCookie(properties: [
+                .domain: ".example.com",
+                .path: "/",
+                .name: "old",
+                .value: "expired",
+                .expires: now.addingTimeInterval(-1)
+            ]),
+            "expired cookie should be constructible"
+        )
+        let duplicateCookie = try require(
+            HTTPCookie(properties: [
+                .domain: ".example.com",
+                .path: "/watch",
+                .name: "sid",
+                .value: "newer",
+                .secure: "FALSE",
+                .expires: now.addingTimeInterval(7_200)
+            ]),
+            "replacement cookie should be constructible"
+        )
+
+        let text = NetscapeCookieWriter.serialize(
+            [sessionCookie, persistentCookie, expiredCookie, duplicateCookie],
+            now: now
+        )
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        let cookieLines = lines.filter { !$0.hasPrefix("#") }
+        try expect(cookieLines.count == 2, "cookie dedup or expiry filtering failed")
+
+        let sessionFields = try require(
+            cookieLines.first { $0.contains("s_v_web_id") },
+            "session cookie line missing"
+        ).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        try expect(sessionFields.count == 7, "cookie line did not have seven fields")
+        try expect(sessionFields[0] == ".douyin.com", "cookie domain changed")
+        try expect(sessionFields[1] == "TRUE", "domain includeSubdomains was not inferred")
+        try expect(sessionFields[2] == "/", "cookie path changed")
+        try expect(sessionFields[3] == "TRUE", "secure flag changed")
+        try expect(sessionFields[4] == "0", "session cookie should use expiry 0")
+
+        let replacement = try require(
+            cookieLines.first { $0.contains("\tsid\t") },
+            "replacement cookie line missing"
+        )
+        try expect(replacement.contains("\tnewer"), "duplicate cookie did not keep the last value")
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("downlink-cookie-test-\(UUID().uuidString)")
+        let file = directory.appendingPathComponent("cookies.txt")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let written = try NetscapeCookieWriter.write([sessionCookie], to: file)
+        try expect(written == 1, "writer count mismatch")
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let permissions = try require(
+            attributes[.posixPermissions] as? NSNumber,
+            "cookie file permissions missing"
+        )
+        try expect(permissions.intValue == 0o600, "cookie file should be owner-readable only")
+    }
+
+    private static func testDirectMediaRequest() throws {
+        let pageURL = URL(string: "https://www.douyin.com/video/6961737553342991651")!
+        let mediaURL = URL(string: "https://v26-web.douyinvod.com/video/tos/cn/example.mp4?br=1609")!
+        let audioURL = URL(string: "https://v26-web.douyinvod.com/video/tos/cn/example-audio.m4a?br=189")!
+        let source = DirectMediaSource(
+            url: mediaURL,
+            audioURL: audioURL,
+            referer: pageURL,
+            userAgent: "Downlink-Test-Agent",
+            duration: 19.735
+        )
+        let request = DownloadRequest(
+            url: pageURL,
+            quality: .best,
+            outputDirectory: URL(fileURLWithPath: "/tmp/downlink-test"),
+            directMedia: source,
+            outputTitle: "网页标题"
+        )
+
+        try expect(request.url == pageURL, "page URL was replaced by the direct media URL")
+        try expect(request.directMedia == source, "direct media source changed")
+        try expect(request.directMedia?.audioURL == audioURL, "audio companion URL changed")
+        try expect(request.directMedia?.duration == 19.735, "direct media duration changed")
+        try expect(request.outputTitle == "网页标题", "output title changed")
+
+        let encoded = try JSONEncoder().encode(source)
+        let decoded = try JSONDecoder().decode(DirectMediaSource.self, from: encoded)
+        try expect(decoded == source, "direct media source did not survive codable round trip")
+
+        let legacyJSON = Data(
+            #"{"url":"https://v26-web.douyinvod.com/video/tos/cn/example.mp4?br=1609","referer":"https://www.douyin.com/video/6961737553342991651","userAgent":"Downlink-Test-Agent"}"#.utf8
+        )
+        let legacySource = try JSONDecoder().decode(
+            DirectMediaSource.self,
+            from: legacyJSON
+        )
+        try expect(legacySource.audioURL == nil, "legacy direct media gained an audio URL")
+        try expect(legacySource.duration == nil, "legacy direct media gained a duration")
+    }
+
+    private static func testShareTextURLExtraction() throws {
+        let douyinURL = try require(
+            URL(string: "https://v.douyin.com/PMC6NlIocpg/"),
+            "fixture URL should be constructible"
+        )
+        let shareSamples = [
+            "https://v.douyin.com/PMC6NlIocpg/",
+            #"https\://v.douyin.com/PMC6NlIocpg/"#,
+            #"https:\/\/v.douyin.com/PMC6NlIocpg/"#,
+            #"https:\\/\\/v.douyin.com/PMC6NlIocpg/"#,
+            #"2.89 08/28 :8pm N@j.cN NWM:/ 人生副本：极寒末日，风力发电机里生存一年 # 末日生存 # 极寒生存 # 疯车车 # 人生副本  https\://v.douyin.com/PMC6NlIocpg/ 复制此链接，打开Dou音搜索，直接观看视频！"#,
+            "标题：https：//v.douyin.com/PMC6NlIocpg/ 复制",
+            "v.douyin.com/PMC6NlIocpg/",
+            "看看 https://v.douyin.com/PMC6NlIocpg/，复制此链接",
+            "https://v.douyin.com/PMC6NlIocpg/)."
+        ]
+
+        for sample in shareSamples {
+            let extracted = try require(
+                URLTextExtractor.extract(from: sample),
+                "failed to extract from share text: \(sample)"
+            )
+            try expect(
+                extracted.absoluteString == douyinURL.absoluteString,
+                "unexpected share-text URL: \(extracted.absoluteString)"
+            )
+        }
+
+        let wwwURL = try require(
+            URLTextExtractor.extract(
+                from: "标题 www.douyin.com/video/6961737553342991651 复制"
+            ),
+            "failed to extract a bare www URL"
+        )
+        try expect(
+            wwwURL.absoluteString == "https://www.douyin.com/video/6961737553342991651",
+            "bare www URL was not normalized"
+        )
+
+        let first = try require(
+            URLTextExtractor.extract(
+                from: "first https://example.com/a second https://example.com/b"
+            ),
+            "failed to extract the first of two URLs"
+        )
+        try expect(
+            first.absoluteString == "https://example.com/a",
+            "extractor did not return the first URL"
+        )
+
+        for invalid in [
+            "",
+            "2.89 08/28 :8pm N@j.cN NWM:/ 没有任何链接",
+            "foo@example.com",
+            "https://",
+            "ftp://example.com/video",
+            "file:///tmp/movie.mp4"
+        ] {
+            try expect(
+                URLTextExtractor.extract(from: invalid) == nil,
+                "unexpected URL extracted from: \(invalid)"
+            )
+        }
+
+        var random = SeededGenerator(seed: 0x5A4E)
+        for index in 0..<128 {
+            let query = Int.random(in: 0..<10_000, using: &random)
+            let target = try require(
+                URL(string: "https://example.com/watch/\(index)?v=\(query)"),
+                "generated URL should be constructible"
+            )
+            let escaped = "https\\://example.com/watch/\(index)?v=\(query)"
+            for text in [
+                "分享文案 \(index) \(target.absoluteString) 复制此链接",
+                "分享文案 \(index) \(escaped) 复制此链接"
+            ] {
+                let extracted = try require(
+                    URLTextExtractor.extract(from: text),
+                    "failed generated extraction: \(text)"
+                )
+                try expect(
+                    extracted == target,
+                    "generated URL changed: \(extracted.absoluteString)"
+                )
+            }
+        }
+
+        try expect(
+            URLTextExtractor.extract(from: douyinURL.absoluteString) == douyinURL,
+            "clean URL extraction is not idempotent"
         )
     }
 

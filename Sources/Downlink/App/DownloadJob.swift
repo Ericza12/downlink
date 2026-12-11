@@ -39,6 +39,7 @@ enum DownloadState: String, Codable, Equatable {
 struct DownloadJob: Identifiable, Codable, Equatable {
     let id: UUID
     let url: URL
+    let directMedia: DirectMediaSource?
     var title: String
     let quality: DownloadQuality
     let outputDirectory: URL
@@ -53,6 +54,7 @@ struct DownloadJob: Identifiable, Codable, Equatable {
     init(
         id: UUID = UUID(),
         url: URL,
+        directMedia: DirectMediaSource? = nil,
         title: String,
         quality: DownloadQuality,
         outputDirectory: URL,
@@ -66,6 +68,7 @@ struct DownloadJob: Identifiable, Codable, Equatable {
     ) {
         self.id = id
         self.url = url
+        self.directMedia = directMedia
         self.title = title
         self.quality = quality
         self.outputDirectory = outputDirectory
@@ -84,4 +87,11 @@ struct AppAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    let showsLoginAction: Bool
+
+    init(title: String, message: String, showsLoginAction: Bool = false) {
+        self.title = title
+        self.message = message
+        self.showsLoginAction = showsLoginAction
+    }
 }

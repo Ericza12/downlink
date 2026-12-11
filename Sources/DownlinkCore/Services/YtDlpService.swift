@@ -57,6 +57,7 @@ public final class YtDlpService: @unchecked Sendable {
 
     public func resolve(
         _ url: URL,
+        cookieFile: URL? = nil,
         cookieSource: CookieSource = .none
     ) async throws -> MediaInfo {
         let toolPaths = try tools()
@@ -69,7 +70,11 @@ public final class YtDlpService: @unchecked Sendable {
             "--dump-single-json",
             "--socket-timeout", "20"
         ]
-        Self.appendCookieArguments(&arguments, cookieSource: cookieSource)
+        Self.appendCookieArguments(
+            &arguments,
+            cookieFile: cookieFile,
+            cookieSource: cookieSource
+        )
         arguments.append(url.absoluteString)
 
         let result = try await ProcessRunner.run(
@@ -97,13 +102,33 @@ public final class YtDlpService: @unchecked Sendable {
             withIntermediateDirectories: true
         )
 
+        if let directMedia = request.directMedia,
+           let audioURL = directMedia.audioURL,
+           audioURL != directMedia.url {
+            return try downloadDirectStreams(
+                request,
+                directMedia: directMedia,
+                audioURL: audioURL,
+                progress: progress,
+                completion: completion
+            )
+        }
+
         let markerURL = fileManager.temporaryDirectory
             .appendingPathComponent("downlink-\(UUID().uuidString).path")
         fileManager.createFile(atPath: markerURL.path, contents: nil)
 
-        let outputTemplate = request.quality.isAudioOnly
-            ? "%(title).180B [%(id)s] [audio].%(ext)s"
-            : "%(title).180B [%(id)s].%(ext)s"
+        let sanitizedTitle = Self.sanitizedOutputTitle(request.outputTitle)
+        let outputTemplate: String
+        if let sanitizedTitle {
+            outputTemplate = request.quality.isAudioOnly
+                ? "\(sanitizedTitle) [audio].%(ext)s"
+                : "\(sanitizedTitle).%(ext)s"
+        } else {
+            outputTemplate = request.quality.isAudioOnly
+                ? "%(title).180B [%(id)s] [audio].%(ext)s"
+                : "%(title).180B [%(id)s].%(ext)s"
+        }
 
         var arguments = [
             "--ignore-config",
@@ -120,7 +145,11 @@ public final class YtDlpService: @unchecked Sendable {
             "-f", request.quality.formatSelector
         ]
 
-        Self.appendCookieArguments(&arguments, cookieSource: request.cookieSource)
+        Self.appendCookieArguments(
+            &arguments,
+            cookieFile: request.cookieFile,
+            cookieSource: request.cookieSource
+        )
 
         if request.downloadSubtitles, toolPaths.ffmpeg != nil {
             let languages = request.subtitleLanguages
@@ -137,6 +166,15 @@ public final class YtDlpService: @unchecked Sendable {
             arguments.append(contentsOf: ["--ffmpeg-location", ffmpeg.path])
         }
 
+        if let directMedia = request.directMedia {
+            if let referer = directMedia.referer {
+                arguments.append(contentsOf: ["--referer", referer.absoluteString])
+            }
+            if let userAgent = directMedia.userAgent, !userAgent.isEmpty {
+                arguments.append(contentsOf: ["--user-agent", userAgent])
+            }
+        }
+
         if request.quality.isAudioOnly {
             let audioFormat = request.quality == .audioM4A ? "m4a" : "mp3"
             arguments.append(contentsOf: [
@@ -148,7 +186,7 @@ public final class YtDlpService: @unchecked Sendable {
             arguments.append(contentsOf: ["--merge-output-format", "mp4"])
         }
 
-        arguments.append(request.url.absoluteString)
+        arguments.append((request.directMedia?.url ?? request.url).absoluteString)
 
         let process = Process()
         process.executableURL = toolPaths.ytDlp
@@ -306,6 +344,226 @@ public final class YtDlpService: @unchecked Sendable {
         return handle
     }
 
+    private func downloadDirectStreams(
+        _ request: DownloadRequest,
+        directMedia: DirectMediaSource,
+        audioURL: URL,
+        progress: @escaping (DownloadProgress) -> Void,
+        completion: @escaping (Result<URL, Error>) -> Void
+    ) throws -> DownloadHandle {
+        let toolPaths = try tools()
+        guard let ffmpeg = toolPaths.ffmpeg else {
+            throw DownloadError.toolMissing("ffmpeg")
+        }
+
+        let baseTitle = Self.sanitizedOutputTitle(request.outputTitle)
+            ?? "Downlink-\(UUID().uuidString.prefix(8))"
+        let title = request.quality.isAudioOnly
+            ? "\(baseTitle) [audio]"
+            : baseTitle
+        let fileExtension: String
+        switch request.quality {
+        case .audioM4A:
+            fileExtension = "m4a"
+        case .audioMP3:
+            fileExtension = "mp3"
+        default:
+            fileExtension = "mp4"
+        }
+        let outputURL = request.outputDirectory
+            .appendingPathComponent("\(title).\(fileExtension)")
+        let headers = Self.httpHeaders(for: directMedia)
+        var arguments: [String] = []
+
+        if request.quality.isAudioOnly {
+            Self.appendHTTPInput(&arguments, url: audioURL, headers: headers)
+            arguments.append("-vn")
+            if request.quality == .audioM4A {
+                arguments.append(contentsOf: ["-c:a", "aac", "-b:a", "192k"])
+            } else {
+                arguments.append(contentsOf: ["-c:a", "libmp3lame", "-q:a", "0"])
+            }
+        } else {
+            Self.appendHTTPInput(&arguments, url: directMedia.url, headers: headers)
+            Self.appendHTTPInput(&arguments, url: audioURL, headers: headers)
+            arguments.append(contentsOf: [
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c", "copy",
+                "-movflags", "+faststart"
+            ])
+        }
+
+        return try runFFmpeg(
+            executable: ffmpeg,
+            inputArguments: arguments,
+            outputURL: outputURL,
+            duration: directMedia.duration,
+            progress: progress,
+            completion: completion
+        )
+    }
+
+    private func runFFmpeg(
+        executable: URL,
+        inputArguments: [String],
+        outputURL: URL,
+        duration: Double?,
+        progress: @escaping (DownloadProgress) -> Void,
+        completion: @escaping (Result<URL, Error>) -> Void
+    ) throws -> DownloadHandle {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [
+            "-y",
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel", "error",
+            "-progress", "pipe:1",
+            "-nostats"
+        ] + inputArguments + [outputURL.path]
+        process.currentDirectoryURL = outputURL.deletingLastPathComponent()
+        process.standardInput = FileHandle.nullDevice
+        process.environment = ProcessInfo.processInfo.environment
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        let handle = DownloadHandle(process: process)
+        let handleID = UUID()
+        register(handle, id: handleID)
+        let ioQueue = DispatchQueue(label: "com.downlink.ffmpeg.\(UUID().uuidString)")
+        let readGroup = DispatchGroup()
+        var stdoutBuffer = Data()
+        var stderrBuffer = Data()
+        var stderrTail: [String] = []
+
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let readable = stdoutPipe.fileHandleForReading
+            while true {
+                let data = readable.availableData
+                if data.isEmpty { break }
+
+                ioQueue.sync {
+                    stdoutBuffer.append(data)
+                    Self.consumeLines(from: &stdoutBuffer) { line in
+                        guard let update = Self.parseFFmpegProgress(
+                            line,
+                            duration: duration
+                        ) else {
+                            return
+                        }
+                        progress(update)
+                    }
+                }
+            }
+            readGroup.leave()
+        }
+
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let readable = stderrPipe.fileHandleForReading
+            while true {
+                let data = readable.availableData
+                if data.isEmpty { break }
+
+                ioQueue.sync {
+                    stderrBuffer.append(data)
+                    Self.consumeLines(from: &stderrBuffer) { line in
+                        stderrTail.append(line)
+                        if stderrTail.count > 40 {
+                            stderrTail.removeFirst(stderrTail.count - 40)
+                        }
+                    }
+                }
+            }
+            readGroup.leave()
+        }
+
+        process.terminationHandler = { terminatedProcess in
+            self.unregister(id: handleID)
+            readGroup.wait()
+
+            let errorText: String = ioQueue.sync {
+                if !stdoutBuffer.isEmpty {
+                    Self.consumeLines(from: &stdoutBuffer) { line in
+                        if let update = Self.parseFFmpegProgress(
+                            line,
+                            duration: duration
+                        ) {
+                            progress(update)
+                        }
+                    }
+                    stdoutBuffer.removeAll()
+                }
+
+                if !stderrBuffer.isEmpty {
+                    let leftover = String(decoding: stderrBuffer, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !leftover.isEmpty {
+                        stderrTail.append(leftover)
+                    }
+                    stderrBuffer.removeAll()
+                }
+
+                if stderrTail.count > 40 {
+                    stderrTail.removeFirst(stderrTail.count - 40)
+                }
+
+                return stderrTail
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .suffix(20)
+                    .joined(separator: "\n")
+            }
+
+            DispatchQueue.main.async {
+                if handle.isCancelled {
+                    completion(.failure(DownloadError.cancelled))
+                    return
+                }
+
+                if terminatedProcess.terminationStatus == 0 {
+                    let attributes = try? self.fileManager.attributesOfItem(
+                        atPath: outputURL.path
+                    )
+                    let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+                    guard size > 0 else {
+                        completion(.failure(DownloadError.outputPathMissing))
+                        return
+                    }
+                    completion(.success(outputURL))
+                    return
+                }
+
+                completion(
+                    .failure(
+                        DownloadError.processFailed(
+                            errorText.isEmpty
+                                ? "ffmpeg 退出码 \(terminatedProcess.terminationStatus)"
+                                : errorText
+                        )
+                    )
+                )
+            }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            unregister(id: handleID)
+            stdoutPipe.fileHandleForWriting.closeFile()
+            stderrPipe.fileHandleForWriting.closeFile()
+            throw DownloadError.processFailed(
+                "无法启动 ffmpeg：\(error.localizedDescription)"
+            )
+        }
+
+        return handle
+    }
+
     public func cancelAll() {
         activeHandlesLock.lock()
         let handles = Array(activeHandles.values)
@@ -343,12 +601,90 @@ public final class YtDlpService: @unchecked Sendable {
         activeHandlesLock.unlock()
     }
 
+    private static func httpHeaders(for source: DirectMediaSource) -> String {
+        var lines: [String] = []
+        if let referer = source.referer {
+            lines.append("Referer: \(referer.absoluteString)")
+        }
+        if let userAgent = source.userAgent, !userAgent.isEmpty {
+            lines.append("User-Agent: \(userAgent)")
+        }
+        return lines.map { $0 + "\r\n" }.joined()
+    }
+
+    private static func appendHTTPInput(
+        _ arguments: inout [String],
+        url: URL,
+        headers: String
+    ) {
+        if !headers.isEmpty {
+            arguments.append(contentsOf: ["-headers", headers])
+        }
+        arguments.append(contentsOf: ["-i", url.absoluteString])
+    }
+
+    private static func parseFFmpegProgress(
+        _ line: String,
+        duration: Double?
+    ) -> DownloadProgress? {
+        if line == "progress=end" {
+            return DownloadProgress(
+                fraction: 1,
+                downloadedBytes: nil,
+                totalBytes: nil,
+                speed: nil,
+                eta: nil
+            )
+        }
+
+        let prefixes = ["out_time_us=", "out_time_ms="]
+        guard let prefix = prefixes.first(where: { line.hasPrefix($0) }),
+              let microseconds = Double(String(line.dropFirst(prefix.count))),
+              microseconds.isFinite else {
+            return nil
+        }
+
+        let fraction: Double
+        if let duration, duration.isFinite, duration > 0 {
+            fraction = microseconds / 1_000_000 / duration
+        } else {
+            fraction = 0
+        }
+        return DownloadProgress(
+            fraction: fraction,
+            downloadedBytes: nil,
+            totalBytes: nil,
+            speed: nil,
+            eta: nil
+        )
+    }
+
     private static func appendCookieArguments(
         _ arguments: inout [String],
+        cookieFile: URL?,
         cookieSource: CookieSource
     ) {
+        if let cookieFile,
+           FileManager.default.isReadableFile(atPath: cookieFile.path) {
+            arguments.append(contentsOf: ["--cookies", cookieFile.path])
+            return
+        }
         guard cookieSource != .none else { return }
         arguments.append(contentsOf: ["--cookies-from-browser", cookieSource.rawValue])
+    }
+
+    private static func sanitizedOutputTitle(_ title: String?) -> String? {
+        guard let title else { return nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let replaced = trimmed
+            .replacingOccurrences(of: "/", with: "／")
+            .replacingOccurrences(of: ":", with: "：")
+            .replacingOccurrences(of: "\\", with: "＼")
+            .replacingOccurrences(of: "%", with: "％")
+            .replacingOccurrences(of: "\0", with: "")
+        return String(replaced.prefix(160))
     }
 
     private static func findExecutable(named name: String) -> URL? {

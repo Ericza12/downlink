@@ -13,7 +13,7 @@ struct DownlinkCLI {
         switch command {
         case "resolve":
             guard arguments.count >= 2,
-                  let url = URL(string: arguments[1]) else {
+                  let url = URLTextExtractor.extract(from: arguments[1]) else {
                 printUsage()
                 exit(1)
             }
@@ -46,7 +46,7 @@ struct DownlinkCLI {
             let urlText = arguments[1]
             let qualityText = arguments[2]
             let outputPath = arguments[3]
-            guard let url = URL(string: urlText) else {
+            guard let url = URLTextExtractor.extract(from: urlText) else {
                 fputs("无效链接\n", stderr)
                 exit(1)
             }

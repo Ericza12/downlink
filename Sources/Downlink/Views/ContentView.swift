@@ -45,11 +45,22 @@ struct ContentView: View {
             perform: handleDrop
         )
         .alert(item: $model.alert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                dismissButton: .default(Text("好"))
-            )
+            if alert.showsLoginAction {
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    primaryButton: .default(Text("打开登录浏览器")) {
+                        model.openLoginBrowser()
+                    },
+                    secondaryButton: .cancel(Text("好"))
+                )
+            } else {
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("好"))
+                )
+            }
         }
         .sheet(isPresented: $showToolchainSheet) {
             ToolchainOnboardingView(
@@ -85,6 +96,14 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Button {
+                model.openLoginBrowser()
+            } label: {
+                Label("网站登录", systemImage: "person.crop.circle.badge.checkmark")
+            }
+            .buttonStyle(.bordered)
+            .help("打开 Downlink 内置登录浏览器")
 
             Button {
                 model.chooseDownloadDirectory()
@@ -148,7 +167,7 @@ struct ContentView: View {
 
             HStack(spacing: 8) {
                 TextField(
-                    "粘贴 YouTube、Bilibili、Vimeo 等视频链接",
+                    "粘贴视频链接，或直接粘贴分享文案",
                     text: $model.urlString
                 )
                 .textFieldStyle(.roundedBorder)
@@ -183,6 +202,12 @@ struct ContentView: View {
                 Label("松手后自动解析链接", systemImage: "arrow.down.doc")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
+            }
+
+            if let resolveStage = model.resolveStage {
+                Label(resolveStage, systemImage: "safari")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(16)

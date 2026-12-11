@@ -113,24 +113,33 @@ public struct DownloadRequest: Sendable {
     public let url: URL
     public let quality: DownloadQuality
     public let outputDirectory: URL
+    public let cookieFile: URL?
     public let cookieSource: CookieSource
     public let downloadSubtitles: Bool
     public let subtitleLanguages: String
+    public let directMedia: DirectMediaSource?
+    public let outputTitle: String?
 
     public init(
         url: URL,
         quality: DownloadQuality,
         outputDirectory: URL,
+        cookieFile: URL? = nil,
         cookieSource: CookieSource = .none,
         downloadSubtitles: Bool = false,
-        subtitleLanguages: String = "zh.*,en"
+        subtitleLanguages: String = "zh.*,en",
+        directMedia: DirectMediaSource? = nil,
+        outputTitle: String? = nil
     ) {
         self.url = url
         self.quality = quality
         self.outputDirectory = outputDirectory
+        self.cookieFile = cookieFile
         self.cookieSource = cookieSource
         self.downloadSubtitles = downloadSubtitles
         self.subtitleLanguages = subtitleLanguages
+        self.directMedia = directMedia
+        self.outputTitle = outputTitle
     }
 }
 

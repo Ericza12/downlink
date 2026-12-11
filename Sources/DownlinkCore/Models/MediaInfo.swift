@@ -1,5 +1,27 @@
 import Foundation
 
+public struct DirectMediaSource: Codable, Equatable, Sendable {
+    public let url: URL
+    public let audioURL: URL?
+    public let referer: URL?
+    public let userAgent: String?
+    public let duration: Double?
+
+    public init(
+        url: URL,
+        audioURL: URL? = nil,
+        referer: URL?,
+        userAgent: String?,
+        duration: Double? = nil
+    ) {
+        self.url = url
+        self.audioURL = audioURL
+        self.referer = referer
+        self.userAgent = userAgent
+        self.duration = duration
+    }
+}
+
 public struct MediaInfo: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -9,6 +31,7 @@ public struct MediaInfo: Identifiable, Equatable, Sendable {
     public let webpageURL: URL
     public let siteName: String?
     public let formats: [MediaFormat]
+    public let directMedia: DirectMediaSource?
 
     public init(
         id: String,
@@ -18,7 +41,8 @@ public struct MediaInfo: Identifiable, Equatable, Sendable {
         thumbnailURL: URL?,
         webpageURL: URL,
         siteName: String?,
-        formats: [MediaFormat]
+        formats: [MediaFormat],
+        directMedia: DirectMediaSource? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +52,7 @@ public struct MediaInfo: Identifiable, Equatable, Sendable {
         self.webpageURL = webpageURL
         self.siteName = siteName
         self.formats = formats
+        self.directMedia = directMedia
     }
 
     public var availableHeights: [Int] {

@@ -3,7 +3,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var loginSession = LoginSessionStore.shared
     @State private var copiedInstallCommand = false
+    @State private var showingSiteData = false
 
     var body: some View {
         Form {
@@ -34,6 +36,45 @@ struct SettingsView: View {
                 }
             }
 
+            Section("站点登录（内置浏览器）") {
+                Toggle(
+                    "优先使用 Downlink 登录会话",
+                    isOn: Binding(
+                        get: { model.preferBuiltinLogin },
+                        set: { model.preferBuiltinLogin = $0 }
+                    )
+                )
+
+                HStack {
+                    Label(
+                        loginSession.hasSavedCookies
+                            ? "已保存 \(loginSession.cookieCount) 个 cookies"
+                            : "尚未保存登录 cookies",
+                        systemImage: loginSession.hasSavedCookies
+                            ? "checkmark.shield.fill"
+                            : "lock.shield"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(
+                        loginSession.hasSavedCookies ? Color.green : Color.secondary
+                    )
+
+                    Spacer()
+
+                    Button("打开登录浏览器") {
+                        model.openLoginBrowser()
+                    }
+
+                    Button("管理网站数据…") {
+                        showingSiteData = true
+                    }
+                }
+
+                Text("在 Downlink 自己的 WebKit 浏览器里登录抖音等站点；它只保存到 Downlink 的独立数据区，不读取 Safari/Chrome 的 cookies。登录后重新解析，若站点仍拒绝，再尝试下面的浏览器 cookies。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("浏览器与格式") {
                 Toggle(
                     "允许浏览器直接开始下载",
@@ -46,13 +87,13 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Picker("登录站点 cookies", selection: $model.cookieSource) {
+                Picker("备用 cookies 来源", selection: $model.cookieSource) {
                     ForEach(CookieSource.allCases) { source in
                         Text(source.title).tag(source)
                     }
                 }
                 .pickerStyle(.menu)
-                Text("只在需要登录的网站启用；读取浏览器 cookie 可能触发 macOS 权限提示。")
+                Text("内置登录 cookies 不可用时才回退到这里；读取浏览器 cookies 可能触发 macOS 权限提示。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -141,6 +182,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .padding(16)
         .frame(width: 560)
+        .sheet(isPresented: $showingSiteData) {
+            LoginWebsiteDataView(session: loginSession)
+        }
+        .task {
+            await loginSession.refresh()
+        }
     }
 
     private var architecture: String {
