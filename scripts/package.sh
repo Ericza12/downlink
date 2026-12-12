@@ -47,7 +47,7 @@ Downlink $VERSION ($BUILD) Beta
 2. 首次启动如果被 macOS 拦截，请在 Finder 中右键 Downlink.app，选择“打开”。
    如果仍然被拦截，可在确认文件来源可信后执行：
    xattr -dr com.apple.quarantine /Applications/Downlink.app
-3. 打开 App 后，在“环境”面板重新检测工具链。
+3. 打开 App 后，在“设置 → 工具链”重新检测。
 
 登录站点（抖音等）
 1. 在主界面点击“网站登录”。

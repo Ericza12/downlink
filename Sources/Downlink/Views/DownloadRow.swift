@@ -3,28 +3,32 @@ import SwiftUI
 struct DownloadRow: View {
     let job: DownloadJob
     @EnvironmentObject private var model: AppModel
+    @State private var isHovering = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: stateIcon)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(stateColor)
-                .frame(width: 24)
+                .frame(width: 20)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(job.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
 
-                HStack(spacing: 9) {
+                HStack(spacing: 5) {
                     Text(job.quality.shortTitle)
+                    Text("·")
                     Text(job.state.label)
 
                     if job.state == .downloading {
                         if let speed = job.speed, !speed.isEmpty {
+                            Text("·")
                             Text(speed)
                         }
                         if let eta = job.eta, !eta.isEmpty {
+                            Text("·")
                             Text("剩余 \(eta)")
                         }
                     }
@@ -35,7 +39,9 @@ struct DownloadRow: View {
                 if job.state == .downloading || job.state == .paused {
                     ProgressView(value: job.progress)
                         .progressViewStyle(.linear)
-                        .frame(maxWidth: 340)
+                        .tint(stateColor)
+                        .scaleEffect(x: 1, y: 0.8, anchor: .center)
+                        .frame(maxWidth: 360)
                 }
 
                 if job.state == .failed, let error = job.error, !error.isEmpty {
@@ -49,14 +55,23 @@ struct DownloadRow: View {
             Spacer(minLength: 12)
 
             controls
+                .opacity(isHovering ? 1 : 0.68)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
+        .background(
+            Color.primary.opacity(isHovering ? 0.035 : 0)
+        )
         .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovering = hovering
+            }
+        }
     }
 
     private var controls: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             switch job.state {
             case .downloading:
                 iconButton("pause.fill", help: "暂停") {
@@ -104,7 +119,10 @@ struct DownloadRow: View {
                 .frame(width: 18, height: 18)
         }
         .buttonStyle(.borderless)
+        .controlSize(.small)
+        .foregroundStyle(.secondary)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var stateIcon: String {

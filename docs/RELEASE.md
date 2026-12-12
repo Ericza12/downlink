@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-`0.4.0 (8)` 是 **公开测试版（Beta）**，面向愿意安装 Homebrew 工具的 Mac 用户。它具备完整的本地下载闭环，但不是可以直接大规模公开分发的 1.0：
+`0.4.1 (9)` 是 **公开测试版（Beta）**，面向愿意安装 Homebrew 工具的 Mac 用户。它具备完整的本地下载闭环，但不是可以直接大规模公开分发的 1.0：
 
 - 依赖用户自行安装 `yt-dlp` 与 `ffmpeg`
 - 本地构建是 ad-hoc 签名，`spctl` 会拒绝
@@ -13,8 +13,8 @@
 
 ## 当前交付物
 
-- `Downlink-0.4.0-Beta.dmg`：App、Applications 快捷方式、安装说明、浏览器扩展和发布文档
-- `Downlink-0.4.0-Beta-source.zip`：源码、测试、扩展、脚本和文档
+- `Downlink-0.4.1-Beta.dmg`：App、Applications 快捷方式、安装说明、浏览器扩展和发布文档
+- `Downlink-0.4.1-Beta-source.zip`：源码、测试、扩展、脚本和文档
 - `SHA256SUMS.txt`：上面两个文件的校验和
 
 DMG 中的 App 是 universal（arm64 + x86_64）、ad-hoc 签名，未公证。分发时必须同时提供校验和和安装说明，避免接收者误以为这是可被 Gatekeeper 直接接受的正式版本。
@@ -25,7 +25,14 @@ TikTok、Instagram、Facebook、Vimeo、知乎等快捷站点（不含 B 站）�
 `~/Library/Application Support/Downlink/login-cookies.txt`，文件权限为 `0600`；
 它不读取、也不写入 Safari/Chrome 的登录状态。清理入口在“设置 → 网站数据”。
 
-## 0.4.0 本次验证
+## 0.4.1 本次验证
+
+- 主窗口改为固定粘贴/解析工作区、内联媒体结果和独立下载队列。
+- 低频设置集中到独立“设置”窗口；齿轮与 `⌘,` 不会新增主窗口。
+- Universal App：arm64 + x86_64，`codesign --verify --deep --strict` 通过。
+- Swift 属性测试、Chrome 扩展测试、本地 MP4/MP3/M4A smoke test 通过。
+
+## 0.4.0 历史验证
 
 - 抖音页面端到端：`downlink://download` 实际保存 MP4，3,676,544 字节，
   19.735 秒，h264 + aac，576×1024；`ffprobe` 校验通过。
@@ -113,7 +120,7 @@ open /Applications/Downlink.app
 brew install yt-dlp ffmpeg
 ```
 
-没有 Homebrew 的用户需要先安装 Homebrew。App 内的“环境”面板提供复制命令、打开 Terminal 和重新检测。
+没有 Homebrew 的用户需要先安装 Homebrew。“设置 → 工具链”提供复制命令、打开 Terminal 和重新检测。
 
 ## 回归矩阵
 

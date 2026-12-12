@@ -168,6 +168,10 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Text("请仅下载你拥有版权或已获得授权的内容。Downlink 与 Downie 无关联。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 HStack(spacing: 8) {
                     Button("复制诊断信息") {
                         model.copyDiagnostics()
@@ -181,7 +185,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding(16)
-        .frame(width: 560)
+        .frame(width: 620)
         .sheet(isPresented: $showingSiteData) {
             LoginWebsiteDataView(session: loginSession)
         }

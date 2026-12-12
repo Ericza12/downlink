@@ -9,6 +9,7 @@ Downlink 是独立开源项目，与 [Downie](https://software.charliemonroe.net
 ## 当前功能
 
 - 粘贴、拖拽、剪贴板解析视频链接，支持带标题/口令的分享文案
+- 原生主窗口：固定粘贴/解析区、内联结果和独立队列；低频选项集中在设置
 - `yt-dlp` 解析标题、作者、时长、封面、站点和可用清晰度
 - 最佳画质 / 4K / 1080P / 720P / 480P / 仅音频 MP3 / 仅音频 M4A
 - 下载队列、并发数设置、进度、速度、剩余时间、暂停/继续/取消
@@ -34,7 +35,7 @@ Downlink 是独立开源项目，与 [Downie](https://software.charliemonroe.net
 brew install yt-dlp ffmpeg
 ```
 
-App 首次启动会检测这两个工具；缺少时会显示安装引导，安装完成后点“重新检测”即可继续排队任务。
+App 首次启动会检测这两个工具；缺少时会显示安装引导，安装完成后在“设置 → 工具链”点“重新检测”即可继续排队任务。
 
 ## 安装与运行
 
@@ -65,7 +66,7 @@ chmod +x scripts/package.sh
 OUTPUT_DIR=outputs ./scripts/package.sh
 ```
 
-产物为 `Downlink-0.4.0-Beta.dmg`、`Downlink-0.4.0-Beta-source.zip` 和
+产物为 `Downlink-0.4.1-Beta.dmg`、`Downlink-0.4.1-Beta-source.zip` 和
 `SHA256SUMS.txt`。DMG 内包含 App、Applications 快捷方式、安装说明、浏览器
 扩展和发布文档；源码包包含完整源码、测试、扩展与构建脚本。
 

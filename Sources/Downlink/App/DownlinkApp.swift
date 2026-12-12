@@ -17,6 +17,13 @@ struct DownlinkApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
 
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    model.openSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandMenu("下载") {
                 Button("解析链接") {
                     model.resolve()
@@ -44,11 +51,6 @@ struct DownlinkApp: App {
                     model.refreshTools()
                 }
             }
-        }
-
-        Settings {
-            SettingsView()
-                .environmentObject(model)
         }
     }
 }

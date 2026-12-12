@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import DownlinkCore
 import Foundation
+import SwiftUI
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -74,6 +75,7 @@ final class AppModel: ObservableObject {
     private var loginCookieObserver: NSObjectProtocol?
     private var pendingDeepLinks = DeepLinkRequestQueue()
     private var loginWindowController: LoginBrowserWindowController?
+    private var settingsWindowController: NSWindowController?
     private var browserResolver: BrowserMediaResolver?
 
     private enum Keys {
@@ -236,6 +238,29 @@ final class AppModel: ObservableObject {
         )
         loginWindowController = controller
         controller.show()
+    }
+
+    func openSettings() {
+        if let settingsWindowController {
+            settingsWindowController.showWindow(nil)
+            settingsWindowController.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let rootView = SettingsView().environmentObject(self)
+        let hostingController = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: hostingController)
+        window.title = "设置"
+        window.styleMask = [.titled, .closable]
+        window.setContentSize(NSSize(width: 660, height: 720))
+        window.isReleasedWhenClosed = false
+        window.center()
+
+        let controller = NSWindowController(window: window)
+        settingsWindowController = controller
+        controller.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func handleDeepLink(_ url: URL) {

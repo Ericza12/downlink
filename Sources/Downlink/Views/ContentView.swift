@@ -1,3 +1,4 @@
+import AppKit
 import DownlinkCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -11,30 +12,25 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+
             if !model.toolchainReady {
                 toolchainBanner
             }
 
-            ScrollView {
-                VStack(spacing: 16) {
-                    inputCard
-
-                    if let info = model.mediaInfo {
-                        mediaCard(info)
-                    }
-
-                    queueCard
-
-                    Text("请仅下载你拥有版权或已获得授权的内容。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                }
-                .padding(20)
-                .frame(maxWidth: 980)
+            sourceArea
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 14)
+                .frame(maxWidth: 900)
                 .frame(maxWidth: .infinity)
+
+            ScrollView {
+                queueSection
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 20)
+                    .frame(maxWidth: 900)
+                    .frame(maxWidth: .infinity)
             }
         }
         .frame(minWidth: 760, minHeight: 560)
@@ -73,13 +69,15 @@ struct ContentView: View {
                 showToolchainSheet = true
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: model.mediaInfo?.id)
     }
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 28))
-                .foregroundStyle(Color.accentColor)
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 34, height: 34)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Downlink")
@@ -89,38 +87,39 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Spacer()
+            Spacer(minLength: 12)
 
             if model.activeJobCount > 0 {
-                Label("\(model.activeJobCount) 个任务进行中", systemImage: "arrow.down")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Label(
+                    "\(model.activeJobCount) 个下载中",
+                    systemImage: "arrow.down.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             Button {
                 model.openLoginBrowser()
             } label: {
-                Label("网站登录", systemImage: "person.crop.circle.badge.checkmark")
+                Label("网站登录", systemImage: "person.crop.circle")
             }
             .buttonStyle(.bordered)
             .help("打开 Downlink 内置登录浏览器")
 
             Button {
-                model.chooseDownloadDirectory()
+                model.openSettings()
             } label: {
-                Label("下载目录", systemImage: "folder")
+                Image(systemName: "gearshape")
             }
-            .buttonStyle(.bordered)
-
-            Button {
-                showToolchainSheet = true
-            } label: {
-                Label("环境", systemImage: "wrench.and.screwdriver")
-            }
-            .buttonStyle(.bordered)
+            .buttonStyle(.borderless)
+            .help("设置")
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
     }
 
     private var toolchainBanner: some View {
@@ -142,112 +141,135 @@ struct ContentView: View {
 
             Spacer()
 
-            Button("查看安装方法") {
-                showToolchainSheet = true
+            Button("打开设置") {
+                model.openSettings()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(
-            (model.hasYtDlp ? Color.orange : Color.red).opacity(0.08)
+        .background(Color.orange.opacity(0.06))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    private var sourceArea: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("下载视频")
+                        .font(.headline)
+                    Text("粘贴网页链接、直链或整段分享文案")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+
+                HStack(spacing: 8) {
+                    TextField(
+                        "https://… 或粘贴分享文案",
+                        text: $model.urlString
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .onSubmit {
+                        model.resolve()
+                    }
+
+                    Button {
+                        model.pasteAndResolve()
+                    } label: {
+                        Text("粘贴")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+
+                    Button {
+                        model.resolve()
+                    } label: {
+                        if model.isResolving {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("解析中")
+                            }
+                            .frame(minWidth: 58)
+                        } else {
+                            Text("解析")
+                                .frame(minWidth: 58)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(model.isResolving || !model.hasYtDlp)
+                }
+
+                if isDropTarget {
+                    Label("松手后自动解析链接", systemImage: "arrow.down.doc")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let resolveStage = model.resolveStage {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(resolveStage)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+
+            if let info = model.mediaInfo {
+                Divider()
+                    .padding(.horizontal, 14)
+
+                resolvedMedia(info)
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)),
+                            removal: .opacity
+                        )
+                    )
+            }
+        }
+        .downlinkCard()
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: DownlinkUI.cardRadius,
+                style: .continuous
+            )
+            .strokeBorder(
+                Color.accentColor.opacity(isDropTarget ? 0.55 : 0),
+                lineWidth: 1.5
+            )
+            .animation(.easeInOut(duration: 0.15), value: isDropTarget)
         )
     }
 
-    private var inputCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("视频链接", systemImage: "link")
-                    .font(.headline)
-                Spacer()
-                Text("支持 yt-dlp 可解析的站点")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 8) {
-                TextField(
-                    "粘贴视频链接，或直接粘贴分享文案",
-                    text: $model.urlString
-                )
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    model.resolve()
-                }
-
-                Button {
-                    model.pasteAndResolve()
-                } label: {
-                    Label("粘贴", systemImage: "doc.on.clipboard")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    model.resolve()
-                } label: {
-                    if model.isResolving {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 54)
-                    } else {
-                        Text("解析")
-                            .frame(width: 54)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.isResolving || !model.hasYtDlp)
-            }
-
-            if isDropTarget {
-                Label("松手后自动解析链接", systemImage: "arrow.down.doc")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-            }
-
-            if let resolveStage = model.resolveStage {
-                Label(resolveStage, systemImage: "safari")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(16)
-        .cardSurface()
-    }
-
-    private func mediaCard(_ info: MediaInfo) -> some View {
+    private func resolvedMedia(_ info: MediaInfo) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
                 mediaThumbnail(info)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(info.title)
                         .font(.headline)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 12) {
-                        if let uploader = info.uploader, !uploader.isEmpty {
-                            Label(uploader, systemImage: "person")
-                        }
-                        if !info.durationText.isEmpty {
-                            Label(info.durationText, systemImage: "clock")
-                        }
-                        if let siteName = info.siteName, !siteName.isEmpty {
-                            Text(siteName)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.secondary.opacity(0.12))
-                                )
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Text(metadataText(info))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
                     if !info.availableHeights.isEmpty {
                         Text(
                             "可用清晰度："
-                                + info.availableHeights.map { "\($0)p" }.joined(separator: " · ")
+                                + info.availableHeights
+                                    .map { "\($0)p" }
+                                    .joined(separator: " · ")
                         )
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -255,12 +277,10 @@ struct ContentView: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
             }
 
-            Divider()
-
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 Picker("清晰度", selection: $model.selectedQuality) {
                     ForEach(DownloadQuality.allCases) { quality in
                         Text(quality.title).tag(quality)
@@ -269,34 +289,20 @@ struct ContentView: View {
                 .pickerStyle(.menu)
                 .frame(width: 190)
 
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                    Text(model.downloadDirectory.path)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 280, alignment: .leading)
-                    Button("更改") {
-                        model.chooseDownloadDirectory()
-                    }
-                    .buttonStyle(.link)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
                 Spacer()
 
                 Button {
                     model.enqueueDownload()
                 } label: {
-                    Label("加入下载队列", systemImage: "arrow.down.circle.fill")
+                    Label("加入下载队列", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(!model.toolchainReady)
-                .help(model.toolchainReady ? "加入下载队列" : "请先安装 yt-dlp 和 ffmpeg")
+                .help(model.toolchainReady ? "加入下载队列" : "请先在设置中安装 yt-dlp 和 ffmpeg")
             }
         }
-        .padding(16)
-        .cardSurface()
+        .padding(14)
     }
 
     private func mediaThumbnail(_ info: MediaInfo) -> some View {
@@ -324,11 +330,13 @@ struct ContentView: View {
                 thumbnailPlaceholder
             }
         }
-        .frame(width: 176, height: 99)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(width: 124, height: 70)
+        .clipShape(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.primary.opacity(0.08))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
     }
 
@@ -336,29 +344,45 @@ struct ContentView: View {
         ZStack {
             Color.secondary.opacity(0.08)
             Image(systemName: "play.rectangle")
-                .font(.system(size: 30))
+                .font(.system(size: 24, weight: .light))
                 .foregroundStyle(.secondary)
         }
     }
 
-    private var queueCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func metadataText(_ info: MediaInfo) -> String {
+        var parts: [String] = []
+        if let uploader = info.uploader, !uploader.isEmpty {
+            parts.append(uploader)
+        }
+        if !info.durationText.isEmpty {
+            parts.append(info.durationText)
+        }
+        if let siteName = info.siteName, !siteName.isEmpty {
+            parts.append(siteName)
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    private var queueSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label("下载队列", systemImage: "list.bullet")
+                Text("下载队列")
                     .font(.headline)
 
                 Text("\(model.jobs.count)")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.secondary.opacity(0.12))
-                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
 
                 Spacer()
 
-                if model.jobs.contains(where: { $0.state == .completed }) {
+                if downloadingCount > 0 {
+                    Text("\(downloadingCount) 个下载中")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if completedCount > 0 {
                     Button("清空已完成") {
                         model.clearCompleted()
                     }
@@ -366,41 +390,50 @@ struct ContentView: View {
                     .font(.caption)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 4)
 
-            Divider()
+            VStack(spacing: 0) {
+                if model.jobs.isEmpty {
+                    emptyQueue
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(model.jobs) { job in
+                            DownloadRow(job: job)
+                                .environmentObject(model)
 
-            if model.jobs.isEmpty {
-                emptyQueue
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(model.jobs) { job in
-                        DownloadRow(job: job)
-                            .environmentObject(model)
-
-                        if job.id != model.jobs.last?.id {
-                            Divider()
-                                .padding(.leading, 52)
+                            if job.id != model.jobs.last?.id {
+                                Divider()
+                                    .padding(.leading, 46)
+                            }
                         }
                     }
                 }
             }
+            .downlinkCard()
         }
-        .cardSurface()
     }
 
     private var emptyQueue: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             Image(systemName: "tray")
-                .font(.system(size: 30))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
             Text("还没有下载任务")
                 .font(.headline)
-            Text("粘贴链接、解析后加入队列")
+            Text("粘贴链接后按 Return，或把链接拖到窗口中")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, minHeight: 150)
+        .frame(maxWidth: .infinity, minHeight: 160)
+        .padding(.horizontal, 20)
+    }
+
+    private var downloadingCount: Int {
+        model.jobs.filter { $0.state == .downloading }.count
+    }
+
+    private var completedCount: Int {
+        model.jobs.filter { $0.state == .completed }.count
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -446,25 +479,5 @@ struct ContentView: View {
         }
 
         return false
-    }
-}
-
-private struct CardSurface: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.primary.opacity(0.08))
-            )
-    }
-}
-
-private extension View {
-    func cardSurface() -> some View {
-        modifier(CardSurface())
     }
 }

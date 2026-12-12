@@ -3,12 +3,12 @@ import Foundation
 enum AppInfo {
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            ?? "0.4.0"
+            ?? "0.4.1"
     }
 
     static var build: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-            ?? "8"
+            ?? "9"
     }
 
     static var displayVersion: String {
