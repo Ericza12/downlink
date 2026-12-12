@@ -125,7 +125,7 @@ swift run downlink-cli download "https://example.com/video" best ~/Downloads
 
 公开发布前仍必须完成：
 
-- 用真实 `BUNDLE_ID` + Developer ID Application 证书签名，开启 Hardened Runtime 并公证、staple
+- 用 Developer ID Application 证书签名，开启 Hardened Runtime 并公证、staple
 - 解决普通用户的依赖安装：捆绑 `yt-dlp`/`ffmpeg` 并处理 GPLv3+/LGPL 合规，或提供受控安装器
 - 在干净的、没有 Homebrew/yt-dlp/ffmpeg 的 Mac 上做首次启动回归
 - 主流站点回归矩阵（YouTube/Bilibili/Vimeo/X 等）

@@ -87,9 +87,11 @@ final class AppModel: ObservableObject {
         static let cookieSource = "cookieSource"
         static let downloadSubtitles = "downloadSubtitles"
         static let subtitleLanguages = "subtitleLanguages"
+        static let didMigrateLegacyDefaults = "didMigrateLegacyDefaults"
     }
 
     init() {
+        Self.migrateLegacyDefaultsIfNeeded()
         let defaults = UserDefaults.standard
 
         if let savedPath = defaults.string(forKey: Keys.downloadDirectory),
@@ -176,6 +178,33 @@ final class AppModel: ObservableObject {
             }
         }
         refreshTools()
+    }
+
+    private static func migrateLegacyDefaultsIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Keys.didMigrateLegacyDefaults) else {
+            return
+        }
+
+        if let legacyDefaults = UserDefaults(suiteName: "com.example.downlink") {
+            let keys = [
+                Keys.downloadDirectory,
+                Keys.defaultQuality,
+                Keys.maxConcurrent,
+                Keys.allowBrowserAutoDownload,
+                Keys.preferBuiltinLogin,
+                Keys.cookieSource,
+                Keys.downloadSubtitles,
+                Keys.subtitleLanguages
+            ]
+            for key in keys where defaults.object(forKey: key) == nil {
+                if let value = legacyDefaults.object(forKey: key) {
+                    defaults.set(value, forKey: key)
+                }
+            }
+        }
+
+        defaults.set(true, forKey: Keys.didMigrateLegacyDefaults)
     }
 
     deinit {

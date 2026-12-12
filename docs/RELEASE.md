@@ -6,7 +6,7 @@
 
 - 依赖用户自行安装 `yt-dlp` 与 `ffmpeg`
 - 本地构建是 ad-hoc 签名，`spctl` 会拒绝
-- Bundle ID 仍是占位值 `com.example.downlink`
+- Bundle ID 已设置为 `com.ericza12.downlink`，但仍未使用 Developer ID 签名
 - Safari 仍是 bookmarklet，不是原生 Web Extension
 
 因此当前可交付的是“技术型 Beta 试用包”，不是面向普通消费者的正式发行版。若接收者不愿意打开 Terminal 安装依赖，或系统策略禁止绕过 Gatekeeper，这个包不应作为其唯一下载工具。
@@ -60,14 +60,13 @@ TikTok、Instagram、Facebook、Vimeo、知乎等快捷站点（不含 B 站）�
 
 ## 发布前 P0
 
-1. **真实身份**：设置自己的反向域名 `BUNDLE_ID`，不要使用 `com.example.*`。
-2. **Developer ID**：使用 Developer ID Application 证书签名，开启 Hardened Runtime。
-3. **公证**：提交 Apple notarization，成功后 `stapler staple`，并用 `spctl` 验证。
-4. **干净机器**：在没有 Homebrew、`yt-dlp`、`ffmpeg` 的 Mac 上跑首次启动、安装引导、下载、失败恢复。
-5. **依赖合规**：若捆绑 `yt-dlp`/`ffmpeg`，处理 GPLv3+/LGPL、源代码提供、许可证与专利问题。
-6. **法务材料**：EULA、隐私政策、侵权投诉渠道；不要使用“全网视频下载”等高风险宣传。
-7. **更新机制**：至少提供手动更新入口；正式版建议 Sparkle 2 或等价方案。
-8. **登录会话回归**：在抖音等站点验证“无 cookies 失败 → 内置登录 → cookies 导出 → 解析/下载成功”；若 `yt-dlp` 被签名/验证拦截，验证内置浏览器页面直链兜底。登录态和临时直链仍可能随站点策略失效。
+1. **Developer ID**：加入 Apple Developer Program，使用 Developer ID Application 证书签名，开启 Hardened Runtime。
+2. **公证**：提交 Apple notarization，成功后 `stapler staple`，并用 `spctl` 验证。
+3. **干净机器**：在没有 Homebrew、`yt-dlp`、`ffmpeg` 的 Mac 上跑首次启动、安装引导、下载、失败恢复。
+4. **依赖合规**：若捆绑 `yt-dlp`/`ffmpeg`，处理 GPLv3+/LGPL、源代码提供、许可证与专利问题。
+5. **法务材料**：EULA、隐私政策、侵权投诉渠道；不要使用“全网视频下载”等高风险宣传。
+6. **更新机制**：至少提供手动更新入口；正式版建议 Sparkle 2 或等价方案。
+7. **登录会话回归**：在抖音等站点验证“无 cookies 失败 → 内置登录 → cookies 导出 → 解析/下载成功”；若 `yt-dlp` 被签名/验证拦截，验证内置浏览器页面直链兜底。登录态和临时直链仍可能随站点策略失效。
 
 ## 构建
 
@@ -78,7 +77,7 @@ chmod +x scripts/build-app.sh scripts/package.sh scripts/notarize.sh scripts/rel
 ./scripts/build-app.sh
 
 # 指定真实 Bundle ID
-BUNDLE_ID=com.yourcompany.downlink ./scripts/build-app.sh
+BUNDLE_ID=com.ericza12.downlink ./scripts/build-app.sh
 
 # 只构建当前架构
 UNIVERSAL=0 ./scripts/build-app.sh
@@ -90,7 +89,7 @@ UNIVERSAL=0 ./scripts/build-app.sh
 
 ```bash
 export DEVELOPER_ID_APPLICATION="Developer ID Application: Your Name (TEAMID)"
-export BUNDLE_ID="com.yourcompany.downlink"
+export BUNDLE_ID="com.ericza12.downlink"
 export APPLE_ID="you@example.com"
 export APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 export TEAM_ID="TEAMID"

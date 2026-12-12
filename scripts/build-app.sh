@@ -6,7 +6,7 @@ cd "$ROOT"
 
 CONFIG="${CONFIG:-release}"
 UNIVERSAL="${UNIVERSAL:-1}"
-BUNDLE_ID="${BUNDLE_ID:-com.example.downlink}"
+BUNDLE_ID="${BUNDLE_ID:-com.ericza12.downlink}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 
 swift build -c "$CONFIG" --product Downlink

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 正式 Bundle ID 改为 `com.ericza12.downlink`，构建脚本同步使用新默认值。
+- 从 `com.example.downlink` 的旧 Beta 设置自动迁移一次，避免升级后偏好丢失。
+- 发布文档明确 Developer ID 签名和 Apple 公证仍是 1.0 的阻塞项。
+
 ## 0.4.1 (9) - 2026-12-12
 
 ### 界面
